@@ -1,0 +1,6 @@
+[Desktop Entry]
+Type=Application
+Name=Clipper Config
+Exec=/home/zyki/project/clipper/gui/clipper_gui.py
+Terminal=false
+Categories=Utility;AudioVideo;
