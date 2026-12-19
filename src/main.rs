@@ -68,13 +68,13 @@ fn newest_mp4(dir: &Path) -> Option<PathBuf> {
 
 fn daemon() {
     let c = cfg();
-    let raw = home().join("Videos/Clips/raw");
-    let _ = fs::create_dir_all(&raw);
+    let saved = home().join("Videos/Clips/saved");
+    let _ = fs::create_dir_all(&saved);
     notify("low", "Clipper", &format!("Буфер {}s запущен", c.length_sec));
 
     loop {
         let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-        let out = raw.join(format!("clip_{ts}.mp4"));
+        let out = saved.join(format!("clip_{ts}.mp4"));
         let fb = if c.fallback_cpu { "yes" } else { "no" };
 
         let mut cmd = Command::new("gpu-screen-recorder");
@@ -103,23 +103,24 @@ fn daemon() {
     }
 }
 
-fn flatten_latest_clip(raw: &Path, flat_dir: &Path) -> Option<PathBuf> {
-    let _ = fs::create_dir_all(flat_dir);
-    let src = newest_mp4(raw)?;
-    let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
-    let dst = flat_dir.join(format!("clip_{ts}.mp4"));
+fn flatten_nested_clips(saved: &Path) -> Option<PathBuf> {
+    let entries: Vec<PathBuf> = fs::read_dir(saved)
+        .ok()?
+        .flatten()
+        .map(|e| e.path())
+        .collect();
 
-    if src.parent() == Some(raw) {
-        let _ = fs::rename(&src, &dst).or_else(|_| fs::copy(&src, &dst).map(|_| ()));
-    } else {
-        let _ = fs::copy(&src, &dst);
-        if let Some(parent_dir) = src.parent() {
-            if parent_dir != raw {
-                let _ = fs::remove_dir_all(parent_dir);
+    for entry in entries {
+        if entry.is_dir() {
+            if let Some(inner) = newest_mp4(&entry) {
+                let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                let dst = saved.join(format!("clip_{ts}.mp4"));
+                let _ = fs::copy(&inner, &dst);
+                let _ = fs::remove_dir_all(&entry);
             }
         }
     }
-    Some(dst)
+    newest_mp4(saved)
 }
 
 fn save_clip() {
@@ -136,10 +137,10 @@ fn save_clip() {
     }
 
     thread::sleep(Duration::from_millis(1400));
-    let raw = home().join("Videos/Clips/raw");
-    let flat = home().join("Videos/Clips/saved");
+    let saved_dir = home().join("Videos/Clips/saved");
+    let _ = fs::create_dir_all(&saved_dir);
 
-    if let Some(saved) = flatten_latest_clip(&raw, &flat) {
+    if let Some(saved) = flatten_nested_clips(&saved_dir) {
         let name = saved.file_name().and_then(|s| s.to_str()).unwrap_or("clip.mp4");
         notify("normal", "Clipper", &format!("Сохранено в saved/: {name}"));
         println!("{}", saved.display());
@@ -153,9 +154,8 @@ fn to_vertical(src: &str) {
     let input = if p.is_dir() {
         newest_mp4(&p).unwrap_or(p)
     } else if !p.exists() {
-        let flat = home().join("Videos/Clips/saved");
-        let raw = home().join("Videos/Clips/raw");
-        newest_mp4(&flat).or_else(|| newest_mp4(&raw)).unwrap_or(p)
+        let saved = home().join("Videos/Clips/saved");
+        newest_mp4(&saved).unwrap_or(p)
     } else {
         p
     };
