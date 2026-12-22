@@ -1,24 +1,49 @@
 # Clipper
 
-Монохромный replay-буфер для Linux / Hyprland поверх `gpu-screen-recorder`: фоновый демон на Rust, сохранение клипов плоским списком в `~/Videos/Clips/saved/`, автоконвертация в 9:16 (`~/Videos/Clips/tiktok/`) через `ffmpeg` и GUI-настройщик (`clipper-gui`).
+Lightweight Linux replay buffer daemon and clip manager powered by `gpu-screen-recorder` and Rust.
+Designed for **zero-overhead hardware encoding** (AMD VA-API, Intel QuickSync VA-API, NVIDIA NVENC) with no silent CPU fallback.
 
-## Быстрый старт
+## Features
 
-    git clone https://github.com/Aidzyki/clipper.git ~/project/clipper
-    cd ~/project/clipper
-    chmod +x install.sh && ./install.sh
+- **Interactive Terminal GUI (TUI) Installer** (`./install.sh`) with component selection and replay buffer configurator
+- **Auto GPU & Driver Detection** for **AMD**, **Intel**, **NVIDIA**, and **hybrid laptops** across Arch, Debian/Ubuntu, Fedora, and openSUSE
+- **Hardware-Only Encoding by Default** — prevents `libx264` CPU fallback from tanking game FPS
+- **Reliable Autostart** — waits for Wayland/X11, PipeWire, and target monitor before launching
+- **Instant Replay Save & 9:16 Vertical Render** (supports `h264_nvenc`, `h264_vaapi`, and `libx264` fallback)
 
-## Что внутри
+## Installation
 
-- `src/main.rs` — команды `daemon`, `save` (`SIGUSR1` и плоский вывод в `saved/`), `vertical` (9:16 с размытым фоном, `h264_nvenc` с фолбэком на `libx264`).
-- `gui/clipper_gui.py` — интерфейс настройки: выбор монитора из `hyprctl monitors -j`, FPS, буфер, аудиоисточник, кодек, перезапуск `clipper.service`.
-- `install.sh` — сборка, установка ярлыков, конфиг по умолчанию, генерация `LICENSE` и `README.md`.
-- `LICENSE` — лицензия MIT.
+```bash
+git clone https://github.com/aidzyki/clipper.git
+cd clipper
+./install.sh
+```
 
-## systemd и хоткеи Hyprland
+Options:
+- `./install.sh` — interactive terminal GUI (arrows, Space to toggle, Enter to confirm)
+- `./install.sh --cli` — plain text prompts
+- `./install.sh --uninstall` — remove service, binaries, and desktop entry (keeps saved clips)
 
-    systemctl --user daemon-reload && systemctl --user enable --now clipper.service
+## Usage
 
-## Лицензия
+```bash
+clipper daemon            # Run replay buffer daemon (normally managed by systemd)
+clipper save              # Save last N seconds to ~/Videos/Clips/saved/
+clipper vertical [file]   # Render 9:16 vertical clip to ~/Videos/Clips/tiktok/
+clipper-gui               # Launch desktop GUI
+```
 
-MIT — см. [LICENSE](LICENSE).
+## Configuration
+
+Stored in `~/.config/clipper/config.json`:
+
+```json
+{
+  "target": "HDMI-A-1",
+  "fps": 60,
+  "length_sec": 30,
+  "encoder": "h264",
+  "audio": "default_output",
+  "fallback_cpu": false
+}
+```

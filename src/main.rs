@@ -18,20 +18,53 @@ struct Cfg {
     fallback_cpu: bool,
 }
 
-fn def_enc() -> String { "h264".into() }
+fn def_enc() -> String {
+    "h264".into()
+}
 
 fn home() -> PathBuf {
-    PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/home/zyki".into()))
+    env::var("HOME")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn uid() -> String {
+    fs::read_to_string("/proc/self/status")
+        .ok()
+        .and_then(|s| {
+            s.lines()
+                .find(|l| l.starts_with("Uid:"))
+                .and_then(|l| l.split_whitespace().nth(1))
+                .map(|v| v.to_string())
+        })
+        .unwrap_or_else(|| "1000".into())
 }
 
 fn runtime_dir() -> PathBuf {
     env::var("XDG_RUNTIME_DIR")
         .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("/run/user/1000"))
+        .unwrap_or_else(|_| PathBuf::from(format!("/run/user/{}", uid())))
 }
 
 fn pid_file() -> PathBuf {
     runtime_dir().join("clipper-gsr.pid")
+}
+
+fn first_render_node() -> String {
+    let mut nodes: Vec<String> = fs::read_dir("/dev/dri")
+        .ok()
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("renderD"))
+        .map(|n| format!("/dev/dri/{n}"))
+        .collect();
+    nodes.sort();
+    nodes
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| "/dev/dri/renderD128".into())
 }
 
 fn cfg() -> Cfg {
@@ -77,49 +110,66 @@ fn audio_ready(rt: &Path) -> bool {
     rt.join("pulse/native").exists() || rt.join("pipewire-0").exists()
 }
 
-fn monitor_ready(target: &str, wayland: &str) -> bool {
+fn monitor_ready(target: &str, _wayland: &str) -> bool {
     if matches!(target, "screen" | "focused" | "portal" | "region")
         || target.starts_with("/dev/video")
     {
         return true;
     }
-    let Ok(out) = Command::new("gpu-screen-recorder")
-        .arg("--list-monitors")
-        .env("WAYLAND_DISPLAY", wayland)
-        .stderr(Stdio::null())
-        .output()
-    else {
-        return false;
+    let Ok(entries) = fs::read_dir("/sys/class/drm") else {
+        return true;
     };
-    if !out.status.success() {
-        return false;
+    let mut found = false;
+    for e in entries.flatten() {
+        let name = e.file_name();
+        let name = name.to_string_lossy();
+        if let Some((card, conn)) = name.split_once("-") {
+            if card.starts_with("card") && conn == target {
+                found = true;
+                if let Ok(st) = fs::read_to_string(e.path().join("status")) {
+                    if st.trim() == "connected" {
+                        return true;
+                    }
+                }
+            }
+        }
     }
-    String::from_utf8_lossy(&out.stdout).lines().any(|l| {
-        l.split("|").next().map(|s| s.trim()) == Some(target)
-    })
+    !found
 }
 
-fn wait_ready(target: &str) -> String {
+fn wait_ready(target: &str) -> Option<String> {
     let rt = runtime_dir();
     let mut warned_mon = false;
+    let mut waited = false;
     loop {
         if let Some(wd) = find_wayland_display(&rt) {
             if audio_ready(&rt) {
                 if monitor_ready(target, &wd) {
-                    return wd;
+                    if waited {
+                        thread::sleep(Duration::from_secs(2));
+                    }
+                    return Some(wd);
                 }
                 if !warned_mon {
                     eprintln!("clipper: waiting for monitor {target}");
                     warned_mon = true;
                 }
             }
+        } else if env::var("DISPLAY").map(|d| !d.is_empty()).unwrap_or(false) && audio_ready(&rt) {
+            if waited {
+                thread::sleep(Duration::from_secs(2));
+            }
+            return None;
         }
+        waited = true;
         thread::sleep(Duration::from_secs(2));
     }
 }
 
 fn collect_mp4(dir: &Path, out: &mut Vec<PathBuf>) {
-    let Ok(entries) = fs::read_dir(dir) else { return; };
+    let Ok(entries) = fs::read_dir(dir) else {
+        return;
+    };
     for e in entries.flatten() {
         let p = e.path();
         if p.is_dir() {
@@ -170,15 +220,22 @@ fn daemon() {
             "-fallback-cpu-encoding", fb,
             "-r", &c.length_sec.to_string(),
             "-o", &out.to_string_lossy(),
-        ])
-        .env("WAYLAND_DISPLAY", &wd);
+        ]);
+        if let Some(ref wayland) = wd {
+            cmd.env("WAYLAND_DISPLAY", wayland)
+                .env("XDG_SESSION_TYPE", "wayland");
+        }
 
         if !notified_start {
             eprintln!(
                 "clipper: starting {} {}fps {}s enc={} fb_cpu={}",
                 c.target, c.fps, c.length_sec, c.encoder, fb
             );
-            notify("low", "Clipper", &format!("Буфер {}s ({}fps) запущен", c.length_sec, c.fps));
+            notify(
+                "low",
+                "Clipper",
+                &format!("Buffer {}s ({}fps) started", c.length_sec, c.fps),
+            );
             notified_start = true;
         }
 
@@ -186,7 +243,7 @@ fn daemon() {
             Ok(ch) => ch,
             Err(e) => {
                 eprintln!("clipper: spawn failed: {e}");
-                notify("critical", "Clipper", "Не удалось запустить gpu-screen-recorder");
+                notify("critical", "Clipper", "Failed to start gpu-screen-recorder");
                 std::process::exit(1);
             }
         };
@@ -197,13 +254,18 @@ fn daemon() {
         match st {
             Ok(s) if s.success() => break,
             Ok(s) if s.code() == Some(54) && !c.fallback_cpu => {
-                eprintln!("clipper: hardware codec unavailable (exit 54), aborting to avoid CPU fallback");
-                notify("critical", "Clipper", "Аппаратный энкодер недоступен (exit 54)");
+                eprintln!(
+                    "clipper: hardware codec unavailable (exit 54), aborting to avoid CPU fallback"
+                );
+                notify(
+                    "critical",
+                    "Clipper",
+                    "Hardware encoder unavailable (exit 54). Run install.sh to install GPU VA-API/NVENC drivers.",
+                );
                 std::process::exit(54);
             }
             _ => {
                 eprintln!("clipper: gpu-screen-recorder exited, restarting in 5s");
-                notified_start = false;
                 thread::sleep(Duration::from_secs(5));
             }
         }
@@ -234,7 +296,7 @@ fn flatten_nested_clips(saved: &Path) -> Option<PathBuf> {
 }
 
 fn save_clip() {
-    notify("normal", "Clipper", "Сохраняю последний откат...");
+    notify("normal", "Clipper", "Saving replay buffer...");
     let ok = fs::read_to_string(pid_file())
         .ok()
         .and_then(|s| s.trim().parse::<u32>().ok())
@@ -253,7 +315,11 @@ fn save_clip() {
             .unwrap_or(false);
 
     if !ok {
-        notify("critical", "Clipper", "Буфер не отвечает (gpu-screen-recorder не найден)");
+        notify(
+            "critical",
+            "Clipper",
+            "Replay buffer is not running (gpu-screen-recorder not found)",
+        );
         return;
     }
 
@@ -262,11 +328,14 @@ fn save_clip() {
     let _ = fs::create_dir_all(&saved_dir);
 
     if let Some(saved) = flatten_nested_clips(&saved_dir) {
-        let name = saved.file_name().and_then(|s| s.to_str()).unwrap_or("clip.mp4");
-        notify("normal", "Clipper", &format!("Сохранено в saved/: {name}"));
+        let name = saved
+            .file_name()
+            .and_then(|s| s.to_str())
+            .unwrap_or("clip.mp4");
+        notify("normal", "Clipper", &format!("Saved to saved/: {name}"));
         println!("{}", saved.display());
     } else {
-        notify("critical", "Clipper", "Сигнал ушёл, но файл не найден");
+        notify("critical", "Clipper", "Signal sent, but clip file not found");
     }
 }
 
@@ -283,29 +352,63 @@ fn to_vertical(src: &str) {
 
     let out_dir = home().join("Videos/Clips/tiktok");
     let _ = fs::create_dir_all(&out_dir);
-    let name = input.file_name().and_then(|s| s.to_str()).unwrap_or("clip.mp4").to_string();
+    let name = input
+        .file_name()
+        .and_then(|s| s.to_str())
+        .unwrap_or("clip.mp4")
+        .to_string();
     let dst = out_dir.join(&name);
 
-    notify("normal", "Clipper", &format!("Режу 9:16: {name}"));
+    notify("normal", "Clipper", &format!("Rendering 9:16: {name}"));
     let vf = "split[a][b];[a]scale=1080:1920:force_original_aspect_ratio=increase,crop=1080:1920,boxblur=20:5[bg];[b]scale=1080:-2[fg];[bg][fg]overlay=(W-w)/2:(H-h)/2";
+    let vf_vaapi = format!("{vf},format=nv12,hwupload");
+    let render_node = first_render_node();
     let inp = input.to_string_lossy().to_string();
     let out = dst.to_string_lossy().to_string();
 
     let ok = Command::new("ffmpeg")
-        .args(["-y", "-i", &inp, "-vf", vf, "-c:v", "h264_nvenc", "-cq", "23", "-c:a", "aac", "-b:a", "192k", &out])
+        .args([
+            "-y", "-i", &inp, "-vf", vf, "-c:v", "h264_nvenc", "-cq", "23", "-c:a", "aac", "-b:a",
+            "192k", &out,
+        ])
         .status()
         .map(|s| s.success())
         .unwrap_or(false)
         || Command::new("ffmpeg")
-            .args(["-y", "-i", &inp, "-vf", vf, "-c:v", "libx264", "-preset", "fast", "-crf", "23", "-c:a", "aac", "-b:a", "192k", &out])
+            .args([
+                "-y",
+                "-vaapi_device",
+                &render_node,
+                "-i",
+                &inp,
+                "-vf",
+                &vf_vaapi,
+                "-c:v",
+                "h264_vaapi",
+                "-qp",
+                "23",
+                "-c:a",
+                "aac",
+                "-b:a",
+                "192k",
+                &out,
+            ])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false)
+        || Command::new("ffmpeg")
+            .args([
+                "-y", "-i", &inp, "-vf", vf, "-c:v", "libx264", "-preset", "fast", "-crf", "23",
+                "-c:a", "aac", "-b:a", "192k", &out,
+            ])
             .status()
             .map(|s| s.success())
             .unwrap_or(false);
 
     if ok {
-        notify("normal", "Clipper", &format!("Готово для TikTok: {name}"));
+        notify("normal", "Clipper", &format!("9:16 ready: {name}"));
     } else {
-        notify("critical", "Clipper", &format!("Ошибка ffmpeg (9:16): {name}"));
+        notify("critical", "Clipper", &format!("ffmpeg 9:16 error: {name}"));
     }
 }
 

@@ -20,7 +20,7 @@ DEFAULTS = {
     "audio": "default_output",
     "length_sec": 30,
     "encoder": "h264",
-    "fallback_cpu": True,
+    "fallback_cpu": False,
 }
 
 def run_cmd(args):
@@ -170,7 +170,7 @@ def main():
         row=4, column=1, sticky="ew", pady=8
     )
 
-    fb_var = tk.BooleanVar(value=bool(cfg.get("fallback_cpu", True)))
+    fb_var = tk.BooleanVar(value=bool(cfg.get("fallback_cpu", False)))
     tk.Checkbutton(
         body, text="CPU FALLBACK ON ENCODER ERROR", variable=fb_var,
         bg=BG, fg=FG, selectcolor=PANEL, activebackground=BG, activeforeground=ACCENT,
