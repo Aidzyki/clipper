@@ -224,7 +224,7 @@ def curses_wizard(sysinfo, gpus, hw_codecs):
             {"id": "gui", "label": "Install Desktop GUI & App Menu Entry (clipper-gui)", "checked": True, "desc": "Installs clipper-gui launcher and .desktop entry"},
             {"id": "service", "label": "Setup & Enable Systemd User Autostart (clipper.service)", "checked": True, "desc": "Auto-starts replay buffer after Wayland & PipeWire are ready"},
             {"id": "config", "label": "Configure Replay Buffer (Monitor / FPS / Codec / Audio)", "checked": True, "desc": "Interactive setup of ~/.config/clipper/config.json"},
-            {"id": "hypr", "label": "Add Hyprland Keybind (SUPER + F9 -> save clip)", "checked": False, "desc": "Appends bind to ~/.config/hypr/hyprland.conf" if is_hypr else "Optional Hyprland keybind snippet"},
+            {"id": "hypr", "label": "Add Hyprland Keybind & Float Rule (SUPER+F9 + GUI float)", "checked": False, "desc": "Appends bind to ~/.config/hypr/hyprland.conf" if is_hypr else "Optional Hyprland keybind snippet"},
         ]
 
         idx = 0
@@ -610,19 +610,56 @@ def setup_service():
 
 
 def setup_hypr_bind():
-    print("\n=== [7] Hyprland Keybind ===")
+    print("\n=== [7] Hyprland Keybind & Float Window Rule ===")
+    hlua = HOME / ".config/hypr/hyprland.lua"
     hconf = HOME / ".config/hypr/hyprland.conf"
-    bind_line = "bind = SUPER, F9, exec, ~/.local/bin/clipper save"
-    if not hconf.exists():
-        print(f"[INFO] {hconf} not found. Add manually to your WM config:\n  {bind_line}")
+
+    if hlua.exists():
+        txt = hlua.read_text(errors="ignore")
+        add = []
+        if "clipper save" not in txt:
+            add.append("\n-- Clipper replay save\nhl.bind(\"SUPER + F9\", hl.dsp.exec_cmd(\"~/.local/bin/clipper save\"))\n")
+        if "clipper-gui-float" not in txt:
+            add.append(
+                "\n-- Clipper GUI floating window\n"
+                "hl.window_rule({\n"
+                "    name = \"clipper-gui-float\",\n"
+                "    match = { class = \"^[Cc]lipper$\" },\n"
+                "    float = true,\n"
+                "    center = true,\n"
+                "    size = { 760, 420 },\n"
+                "})\n"
+            )
+        if add:
+            lines = txt.rstrip().splitlines()
+            blob = "".join(add)
+            if lines and lines[-1].lstrip().startswith("return"):
+                out = "\n".join(lines[:-1]) + "\n" + blob + "\n" + lines[-1] + "\n"
+            else:
+                out = txt.rstrip() + "\n" + blob
+            hlua.write_text(out, encoding="utf-8")
+            print(f"Updated {hlua} (keybind + float rule)")
+        else:
+            print(f"[OK] {hlua} already configured for Clipper.")
         return
-    txt = hconf.read_text(errors="ignore")
-    if "clipper save" in txt:
-        print("[OK] Hyprland already has a clipper save bind.")
+
+    if hconf.exists():
+        txt = hconf.read_text(errors="ignore")
+        add = []
+        if "clipper save" not in txt:
+            add.append("\n# Clipper replay save\nbind = SUPER, F9, exec, ~/.local/bin/clipper save\n")
+        if "clipper-gui-float" not in txt and "^[Cc]lipper$" not in txt:
+            add.append("\n# Clipper GUI floating window\nwindowrule = float on, center on, size 760 420, match:class ^[Cc]lipper$\n")
+        if add:
+            with hconf.open("a", encoding="utf-8") as f:
+                f.write("".join(add))
+            print(f"Updated {hconf} (keybind + float rule)")
+        else:
+            print(f"[OK] {hconf} already configured for Clipper.")
         return
-    with hconf.open("a") as f:
-        f.write(f"\n# Clipper replay save\n{bind_line}\n")
-    print(f"Added to {hconf}: {bind_line}")
+
+    print("[INFO] Hyprland config not found. Add keybind for ~/.local/bin/clipper save manually.")
+
 
 
 def verify_install():
