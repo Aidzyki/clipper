@@ -2,7 +2,7 @@ use serde::Deserialize;
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -14,15 +14,24 @@ struct Cfg {
     length_sec: u32,
     #[serde(default = "def_enc")]
     encoder: String,
-    #[serde(default = "def_true")]
+    #[serde(default)]
     fallback_cpu: bool,
 }
 
 fn def_enc() -> String { "h264".into() }
-fn def_true() -> bool { true }
 
 fn home() -> PathBuf {
     PathBuf::from(env::var("HOME").unwrap_or_else(|_| "/home/zyki".into()))
+}
+
+fn runtime_dir() -> PathBuf {
+    env::var("XDG_RUNTIME_DIR")
+        .map(PathBuf::from)
+        .unwrap_or_else(|_| PathBuf::from("/run/user/1000"))
+}
+
+fn pid_file() -> PathBuf {
+    runtime_dir().join("clipper-gsr.pid")
 }
 
 fn cfg() -> Cfg {
@@ -36,14 +45,77 @@ fn cfg() -> Cfg {
             audio: "default_output".into(),
             length_sec: 30,
             encoder: "h264".into(),
-            fallback_cpu: true,
+            fallback_cpu: false,
         })
 }
 
 fn notify(urgency: &str, title: &str, body: &str) {
     let _ = Command::new("notify-send")
         .args(["-u", urgency, "-a", "Clipper", title, body])
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
         .status();
+}
+
+fn find_wayland_display(rt: &Path) -> Option<String> {
+    if let Ok(wd) = env::var("WAYLAND_DISPLAY") {
+        if !wd.is_empty() && rt.join(&wd).exists() {
+            return Some(wd);
+        }
+    }
+    let mut cands: Vec<String> = fs::read_dir(rt)
+        .ok()?
+        .flatten()
+        .filter_map(|e| e.file_name().into_string().ok())
+        .filter(|n| n.starts_with("wayland-") && !n.ends_with(".lock"))
+        .collect();
+    cands.sort();
+    cands.into_iter().next()
+}
+
+fn audio_ready(rt: &Path) -> bool {
+    rt.join("pulse/native").exists() || rt.join("pipewire-0").exists()
+}
+
+fn monitor_ready(target: &str, wayland: &str) -> bool {
+    if matches!(target, "screen" | "focused" | "portal" | "region")
+        || target.starts_with("/dev/video")
+    {
+        return true;
+    }
+    let Ok(out) = Command::new("gpu-screen-recorder")
+        .arg("--list-monitors")
+        .env("WAYLAND_DISPLAY", wayland)
+        .stderr(Stdio::null())
+        .output()
+    else {
+        return false;
+    };
+    if !out.status.success() {
+        return false;
+    }
+    String::from_utf8_lossy(&out.stdout).lines().any(|l| {
+        l.split("|").next().map(|s| s.trim()) == Some(target)
+    })
+}
+
+fn wait_ready(target: &str) -> String {
+    let rt = runtime_dir();
+    let mut warned_mon = false;
+    loop {
+        if let Some(wd) = find_wayland_display(&rt) {
+            if audio_ready(&rt) {
+                if monitor_ready(target, &wd) {
+                    return wd;
+                }
+                if !warned_mon {
+                    eprintln!("clipper: waiting for monitor {target}");
+                    warned_mon = true;
+                }
+            }
+        }
+        thread::sleep(Duration::from_secs(2));
+    }
 }
 
 fn collect_mp4(dir: &Path, out: &mut Vec<PathBuf>) {
@@ -52,7 +124,12 @@ fn collect_mp4(dir: &Path, out: &mut Vec<PathBuf>) {
         let p = e.path();
         if p.is_dir() {
             collect_mp4(&p, out);
-        } else if p.extension().and_then(|s| s.to_str()).map(|s| s.eq_ignore_ascii_case("mp4")).unwrap_or(false) {
+        } else if p
+            .extension()
+            .and_then(|s| s.to_str())
+            .map(|s| s.eq_ignore_ascii_case("mp4"))
+            .unwrap_or(false)
+        {
             out.push(p);
         }
     }
@@ -61,19 +138,24 @@ fn collect_mp4(dir: &Path, out: &mut Vec<PathBuf>) {
 fn newest_mp4(dir: &Path) -> Option<PathBuf> {
     let mut files = Vec::new();
     collect_mp4(dir, &mut files);
-    files.into_iter().max_by_key(|p| {
-        fs::metadata(p).and_then(|m| m.modified()).ok()
-    })
+    files
+        .into_iter()
+        .max_by_key(|p| fs::metadata(p).and_then(|m| m.modified()).ok())
 }
 
 fn daemon() {
     let c = cfg();
     let saved = home().join("Videos/Clips/saved");
     let _ = fs::create_dir_all(&saved);
-    notify("low", "Clipper", &format!("Буфер {}s запущен", c.length_sec));
+    let pf = pid_file();
+    let mut notified_start = false;
 
     loop {
-        let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+        let wd = wait_ready(&c.target);
+        let ts = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .unwrap_or_default()
+            .as_secs();
         let out = saved.join(format!("clip_{ts}.mp4"));
         let fb = if c.fallback_cpu { "yes" } else { "no" };
 
@@ -84,22 +166,47 @@ fn daemon() {
             "-a", &c.audio,
             "-c", "mp4",
             "-k", &c.encoder,
+            "-tune", "performance",
             "-fallback-cpu-encoding", fb,
             "-r", &c.length_sec.to_string(),
             "-o", &out.to_string_lossy(),
-        ]);
+        ])
+        .env("WAYLAND_DISPLAY", &wd);
 
-        if env::var("__NV_PRIME_RENDER_OFFLOAD").is_err() {
-            cmd.env("__NV_PRIME_RENDER_OFFLOAD", "1")
-                .env("__GLX_VENDOR_LIBRARY_NAME", "nvidia");
+        if !notified_start {
+            eprintln!(
+                "clipper: starting {} {}fps {}s enc={} fb_cpu={}",
+                c.target, c.fps, c.length_sec, c.encoder, fb
+            );
+            notify("low", "Clipper", &format!("Буфер {}s ({}fps) запущен", c.length_sec, c.fps));
+            notified_start = true;
         }
 
-        let st = cmd.status();
-        if matches!(st, Ok(s) if s.success()) {
-            break;
+        let mut child = match cmd.spawn() {
+            Ok(ch) => ch,
+            Err(e) => {
+                eprintln!("clipper: spawn failed: {e}");
+                notify("critical", "Clipper", "Не удалось запустить gpu-screen-recorder");
+                std::process::exit(1);
+            }
+        };
+        let _ = fs::write(&pf, child.id().to_string());
+        let st = child.wait();
+        let _ = fs::remove_file(&pf);
+
+        match st {
+            Ok(s) if s.success() => break,
+            Ok(s) if s.code() == Some(54) && !c.fallback_cpu => {
+                eprintln!("clipper: hardware codec unavailable (exit 54), aborting to avoid CPU fallback");
+                notify("critical", "Clipper", "Аппаратный энкодер недоступен (exit 54)");
+                std::process::exit(54);
+            }
+            _ => {
+                eprintln!("clipper: gpu-screen-recorder exited, restarting in 5s");
+                notified_start = false;
+                thread::sleep(Duration::from_secs(5));
+            }
         }
-        notify("critical", "Clipper", "gpu-screen-recorder упал, рестарт через 3s...");
-        thread::sleep(Duration::from_secs(3));
     }
 }
 
@@ -113,7 +220,10 @@ fn flatten_nested_clips(saved: &Path) -> Option<PathBuf> {
     for entry in entries {
         if entry.is_dir() {
             if let Some(inner) = newest_mp4(&entry) {
-                let ts = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or_default().as_secs();
+                let ts = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or_default()
+                    .as_secs();
                 let dst = saved.join(format!("clip_{ts}.mp4"));
                 let _ = fs::copy(&inner, &dst);
                 let _ = fs::remove_dir_all(&entry);
@@ -125,11 +235,22 @@ fn flatten_nested_clips(saved: &Path) -> Option<PathBuf> {
 
 fn save_clip() {
     notify("normal", "Clipper", "Сохраняю последний откат...");
-    let ok = Command::new("pkill")
-        .args(["-USR1", "-f", "gpu-screen-recorder"])
-        .status()
+    let ok = fs::read_to_string(pid_file())
+        .ok()
+        .and_then(|s| s.trim().parse::<u32>().ok())
+        .and_then(|pid| {
+            Command::new("kill")
+                .args(["-USR1", &pid.to_string()])
+                .status()
+                .ok()
+        })
         .map(|s| s.success())
-        .unwrap_or(false);
+        .unwrap_or(false)
+        || Command::new("pkill")
+            .args(["-USR1", "-x", "gpu-screen-reco"])
+            .status()
+            .map(|s| s.success())
+            .unwrap_or(false);
 
     if !ok {
         notify("critical", "Clipper", "Буфер не отвечает (gpu-screen-recorder не найден)");
