@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 430" width="920" height="430">
+  <rect width="920" height="430" rx="12" fill="#0b0f17" stroke="#334155" stroke-width="1.5"/>
+  <rect x="0" y="0" width="920" height="34" rx="12" fill="#1e293b"/>
+  <rect x="0" y="22" width="920" height="12" fill="#1e293b"/>
+  <circle cx="20" cy="17" r="6" fill="#ef4444"/>
+  <circle cx="40" cy="17" r="6" fill="#f59e0b"/>
+  <circle cx="60" cy="17" r="6" fill="#22c55e"/>
+  <text x="460" y="22" text-anchor="middle" fill="#cbd5e1" font-family="monospace" font-size="13">./install.sh — Clipper Terminal GUI Installer</text>
+
+  <rect x="16" y="46" width="888" height="28" rx="4" fill="#22d3ee"/>
+  <text x="26" y="65" fill="#090d16" font-family="monospace" font-size="14" font-weight="700"> CLIPPER INSTALLER  |  Step 1/2: Select Components </text>
+
+  <g font-family="monospace" font-size="14">
+    <text x="28" y="102" fill="#38bdf8">OS:          Arch Linux (pacman)</text>
+    <text x="28" y="124" fill="#38bdf8">Session:     wayland / Hyprland</text>
+    <text x="28" y="146" fill="#4ade80">GPUs:        AMD / INTEL / NVIDIA  (Auto-detected)</text>
+    <text x="28" y="168" fill="#4ade80">HW Codecs:   h264, hevc, av1</text>
+    <line x1="28" y1="184" x2="892" y2="184" stroke="#334155" stroke-dasharray="4 4"/>
+
+    <rect x="24" y="196" width="872" height="26" rx="4" fill="#1d4ed8"/>
+    <text x="32" y="214" fill="#ffffff" font-weight="700"> [x] Install GPU Hardware Encoding Drivers (AMD / INTEL / NVIDIA)</text>
+    <text x="32" y="242" fill="#e2e8f0"> [x] Install Core Dependencies (gpu-screen-recorder, ffmpeg, libnotify)</text>
+    <text x="32" y="268" fill="#e2e8f0"> [x] Build &amp; Install Clipper CLI/Daemon (~/.local/bin/clipper)</text>
+    <text x="32" y="294" fill="#e2e8f0"> [x] Install Desktop GUI &amp; App Menu Entry (clipper-gui)</text>
+    <text x="32" y="320" fill="#e2e8f0"> [x] Setup &amp; Enable Systemd User Autostart (clipper.service)</text>
+    <text x="32" y="346" fill="#e2e8f0"> [x] Configure Replay Buffer (Monitor / FPS / Codec / Audio)</text>
+    <text x="32" y="372" fill="#94a3b8"> [ ] Add Hyprland Keybind (SUPER + F9 -&gt; save clip)</text>
+
+    <text x="28" y="408" fill="#94a3b8" font-size="12.5">Up/Down: Move | Space: Toggle | A: Toggle All | Enter: Continue | Q: Quit</text>
+  </g>
+</svg>

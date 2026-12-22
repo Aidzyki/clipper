@@ -1,0 +1,53 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 320" width="1200" height="320">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0b0e14"/>
+      <stop offset="55%" stop-color="#111827"/>
+      <stop offset="100%" stop-color="#0f172a"/>
+    </linearGradient>
+    <linearGradient id="accent" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#22d3ee"/>
+      <stop offset="50%" stop-color="#38bdf8"/>
+      <stop offset="100%" stop-color="#818cf8"/>
+    </linearGradient>
+    <radialGradient id="glow1" cx="85%" cy="25%" r="45%">
+      <stop offset="0%" stop-color="#22d3ee" stop-opacity="0.22"/>
+      <stop offset="100%" stop-color="#22d3ee" stop-opacity="0"/>
+    </radialGradient>
+    <radialGradient id="glow2" cx="15%" cy="85%" r="40%">
+      <stop offset="0%" stop-color="#818cf8" stop-opacity="0.18"/>
+      <stop offset="100%" stop-color="#818cf8" stop-opacity="0"/>
+    </radialGradient>
+    <pattern id="grid" width="32" height="32" patternUnits="userSpaceOnUse">
+      <path d="M 32 0 L 0 0 0 32" fill="none" stroke="#ffffff" stroke-opacity="0.035" stroke-width="1"/>
+    </pattern>
+  </defs>
+  <rect width="1200" height="320" rx="18" fill="url(#bg)"/>
+  <rect width="1200" height="320" rx="18" fill="url(#grid)"/>
+  <rect width="1200" height="320" rx="18" fill="url(#glow1)"/>
+  <rect width="1200" height="320" rx="18" fill="url(#glow2)"/>
+  <rect x="1.5" y="1.5" width="1197" height="317" rx="17" fill="none" stroke="#334155" stroke-opacity="0.7" stroke-width="1.5"/>
+
+  <circle cx="88" cy="72" r="7" fill="#ef4444"/>
+  <circle cx="88" cy="72" r="13" fill="#ef4444" fill-opacity="0.22"/>
+  <text x="112" y="77" fill="#cbd5e1" font-family="monospace" font-size="15" font-weight="700" letter-spacing="2">REC BUFFER ACTIVE  •  ZERO CPU FALLBACK</text>
+
+  <text x="80" y="168" fill="#f8fafc" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="78" font-weight="900" letter-spacing="4">CLIPPER</text>
+  <rect x="82" y="182" width="210" height="5" rx="2.5" fill="url(#accent)"/>
+
+  <text x="82" y="222" fill="#94a3b8" font-family="system-ui, -apple-system, Segoe UI, Roboto, sans-serif" font-size="22" font-weight="500">Мгновенные откаты на Linux без просадок FPS • Автонастройка AMD / Intel / NVIDIA</text>
+
+  <g font-family="monospace" font-size="14" font-weight="700">
+    <rect x="82" y="250" width="215" height="34" rx="8" fill="#0f293a" stroke="#22d3ee" stroke-opacity="0.5"/>
+    <text x="189" y="272" text-anchor="middle" fill="#67e8f9">VA-API / NVENC ONLY</text>
+
+    <rect x="312" y="250" width="195" height="34" rx="8" fill="#172554" stroke="#60a5fa" stroke-opacity="0.5"/>
+    <text x="409" y="272" text-anchor="middle" fill="#93c5fd">TUI + DESKTOP GUI</text>
+
+    <rect x="522" y="250" width="235" height="34" rx="8" fill="#1e1b4b" stroke="#818cf8" stroke-opacity="0.5"/>
+    <text x="639" y="272" text-anchor="middle" fill="#c7d2fe">9:16 TIKTOK / SHORTS</text>
+
+    <rect x="772" y="250" width="210" height="34" rx="8" fill="#052e16" stroke="#4ade80" stroke-opacity="0.5"/>
+    <text x="877" y="272" text-anchor="middle" fill="#86efac">WAYLAND &amp; X11 READY</text>
+  </g>
+</svg>
