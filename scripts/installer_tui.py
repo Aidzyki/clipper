@@ -18,6 +18,7 @@ UNIT_DIR = HOME / ".config/systemd/user"
 UNIT_FILE = UNIT_DIR / "clipper.service"
 APP_DIR = HOME / ".local/share/applications"
 DESKTOP_FILE = APP_DIR / "clipper-gui.desktop"
+ICON_FILE = HOME / ".local/share/icons/hicolor/scalable/apps/clipper.svg"
 
 VENDOR_MAP = {
     "0x8086": "intel",
@@ -488,7 +489,7 @@ def install_core_deps(sysinfo):
                 print("       Install via AUR (yay -S gpu-screen-recorder) or Flatpak.")
 
     elif pm == "apt":
-        base = ["ffmpeg", "libnotify-bin", "python3-tk"]
+        base = ["ffmpeg", "libnotify-bin"]
         if need_cargo:
             base.append("cargo")
         if need_gsr and apt_has_pkg("gpu-screen-recorder"):
@@ -522,50 +523,42 @@ def build_and_install_bin():
     if not shutil.which("cargo"):
         print("[ERROR] cargo not found. Install Rust toolchain first.")
         return False
-    ok = run_live(["cargo", "build", "--release", "--manifest-path", str(REPO_DIR / "Cargo.toml")])
+    ok = run_live(["cargo", "build", "--release", "--bin", "clipper", "--manifest-path", str(REPO_DIR / "Cargo.toml")])
     if not ok:
         print("[ERROR] cargo build failed.")
         return False
-    src = REPO_DIR / "target/release/clipper"
-    BIN_DIR.mkdir(parents=True, exist_ok=True)
-    dst = BIN_DIR / "clipper"
-    tmp = BIN_DIR / ".clipper.tmp"
-    shutil.copy2(src, tmp)
-    tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
-    os.replace(tmp, dst)
-    print(f"Installed binary: {dst}")
+    install_binary("clipper")
     return True
 
 
-def install_gui():
-    print("\n=== [4] Installing Desktop GUI ===")
-    gui_src = REPO_DIR / "gui/clipper_gui.py"
-    if not gui_src.exists():
-        print("[SKIP] gui/clipper_gui.py not found in repo.")
-        return
+def install_binary(name):
     BIN_DIR.mkdir(parents=True, exist_ok=True)
-    wrapper = BIN_DIR / "clipper-gui"
-    if wrapper.is_symlink() or wrapper.exists():
-        wrapper.unlink()
-    wrapper.write_text(f"#!/usr/bin/env bash\nexec python3 \"{gui_src}\" \"$@\"\n")
-    wrapper.chmod(wrapper.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    dst = BIN_DIR / name
+    tmp = BIN_DIR / f".{name}.tmp"
+    shutil.copy2(REPO_DIR / "target/release" / name, tmp)
+    tmp.chmod(tmp.stat().st_mode | stat.S_IXUSR | stat.S_IXGRP | stat.S_IXOTH)
+    os.replace(tmp, dst)
+    print(f"Installed binary: {dst}")
 
+
+def install_gui():
+    print("\n=== [4] Installing Desktop GUI (Rust) ===")
+    cmd = ["cargo", "build", "--release", "--features", "gui", "--bin", "clipper-gui",
+           "--manifest-path", str(REPO_DIR / "Cargo.toml")]
+    if not shutil.which("cargo") or not run_live(cmd):
+        print("[ERROR] Unable to build clipper-gui. Existing GUI left in place.")
+        return False
+    install_binary("clipper-gui")
     APP_DIR.mkdir(parents=True, exist_ok=True)
-    desktop = (
-        "[Desktop Entry]\n"
-        "Type=Application\n"
-        "Name=Clipper\n"
-        "Comment=GPU Replay Buffer & Clip Manager\n"
-        f"Exec={wrapper}\n"
-        "Icon=camera-video\n"
-        "Terminal=false\n"
-        "Categories=AudioVideo;Video;Recorder;\n"
-    )
-    if DESKTOP_FILE.is_symlink() or DESKTOP_FILE.exists():
+    ICON_FILE.parent.mkdir(parents=True, exist_ok=True)
+    shutil.copyfile(REPO_DIR / "gui/clipper.svg", ICON_FILE)
+    desktop = (REPO_DIR / "gui/clipper-gui.desktop").read_text(encoding="utf-8")
+    desktop = desktop.replace("Exec=clipper-gui", f'Exec="{BIN_DIR / "clipper-gui"}"')
+    if DESKTOP_FILE.is_symlink():
         DESKTOP_FILE.unlink()
-    DESKTOP_FILE.write_text(desktop)
-    print(f"Installed GUI wrapper: {wrapper}")
+    DESKTOP_FILE.write_text(desktop, encoding="utf-8")
     print(f"Installed desktop entry: {DESKTOP_FILE}")
+    return True
 
 
 def write_config(cfg_dict):
@@ -627,7 +620,7 @@ def setup_hypr_bind():
                 "    match = { class = \"^[Cc]lipper$\" },\n"
                 "    float = true,\n"
                 "    center = true,\n"
-                "    size = { 760, 420 },\n"
+                "    size = { 880, 520 },\n"
                 "})\n"
             )
         if add:
@@ -649,7 +642,7 @@ def setup_hypr_bind():
         if "clipper save" not in txt:
             add.append("\n# Clipper replay save\nbind = SUPER, F9, exec, ~/.local/bin/clipper save\n")
         if "clipper-gui-float" not in txt and "^[Cc]lipper$" not in txt:
-            add.append("\n# Clipper GUI floating window\nwindowrule = float on, center on, size 760 420, match:class ^[Cc]lipper$\n")
+            add.append("\n# Clipper GUI floating window\nwindowrule = float on, center on, size 880 520, match:class ^[Cc]lipper$\n")
         if add:
             with hconf.open("a", encoding="utf-8") as f:
                 f.write("".join(add))
@@ -682,7 +675,7 @@ def verify_install():
 def uninstall():
     print("=== Uninstalling Clipper ===")
     run_live(["systemctl", "--user", "disable", "--now", "clipper.service"])
-    for p in (UNIT_FILE, BIN_DIR / "clipper", BIN_DIR / "clipper-gui", DESKTOP_FILE):
+    for p in (UNIT_FILE, BIN_DIR / "clipper", BIN_DIR / "clipper-gui", DESKTOP_FILE, ICON_FILE):
         if p.exists():
             p.unlink()
             print(f"Removed: {p}")

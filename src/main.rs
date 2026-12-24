@@ -1,32 +1,10 @@
-use serde::Deserialize;
+use clipper::{home, Config};
 use std::env;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
-
-#[derive(Deserialize)]
-struct Cfg {
-    target: String,
-    fps: u32,
-    audio: String,
-    length_sec: u32,
-    #[serde(default = "def_enc")]
-    encoder: String,
-    #[serde(default)]
-    fallback_cpu: bool,
-}
-
-fn def_enc() -> String {
-    "h264".into()
-}
-
-fn home() -> PathBuf {
-    env::var("HOME")
-        .map(PathBuf::from)
-        .unwrap_or_else(|_| PathBuf::from("."))
-}
 
 fn uid() -> String {
     fs::read_to_string("/proc/self/status")
@@ -65,21 +43,6 @@ fn first_render_node() -> String {
         .into_iter()
         .next()
         .unwrap_or_else(|| "/dev/dri/renderD128".into())
-}
-
-fn cfg() -> Cfg {
-    let p = home().join(".config/clipper/config.json");
-    fs::read_to_string(p)
-        .ok()
-        .and_then(|s| serde_json::from_str(&s).ok())
-        .unwrap_or(Cfg {
-            target: "screen".into(),
-            fps: 60,
-            audio: "default_output".into(),
-            length_sec: 30,
-            encoder: "h264".into(),
-            fallback_cpu: false,
-        })
 }
 
 fn notify(urgency: &str, title: &str, body: &str) {
@@ -194,7 +157,7 @@ fn newest_mp4(dir: &Path) -> Option<PathBuf> {
 }
 
 fn daemon() {
-    let c = cfg();
+    let c = Config::load().unwrap_or_default();
     let saved = home().join("Videos/Clips/saved");
     let _ = fs::create_dir_all(&saved);
     let pf = pid_file();
@@ -211,15 +174,24 @@ fn daemon() {
 
         let mut cmd = Command::new("gpu-screen-recorder");
         cmd.args([
-            "-w", &c.target,
-            "-f", &c.fps.to_string(),
-            "-a", &c.audio,
-            "-c", "mp4",
-            "-k", &c.encoder,
-            "-tune", "performance",
-            "-fallback-cpu-encoding", fb,
-            "-r", &c.length_sec.to_string(),
-            "-o", &out.to_string_lossy(),
+            "-w",
+            &c.target,
+            "-f",
+            &c.fps.to_string(),
+            "-a",
+            &c.audio,
+            "-c",
+            "mp4",
+            "-k",
+            &c.encoder,
+            "-tune",
+            "performance",
+            "-fallback-cpu-encoding",
+            fb,
+            "-r",
+            &c.length_sec.to_string(),
+            "-o",
+            &out.to_string_lossy(),
         ]);
         if let Some(ref wayland) = wd {
             cmd.env("WAYLAND_DISPLAY", wayland)
@@ -335,7 +307,11 @@ fn save_clip() {
         notify("normal", "Clipper", &format!("Saved to saved/: {name}"));
         println!("{}", saved.display());
     } else {
-        notify("critical", "Clipper", "Signal sent, but clip file not found");
+        notify(
+            "critical",
+            "Clipper",
+            "Signal sent, but clip file not found",
+        );
     }
 }
 
@@ -368,8 +344,20 @@ fn to_vertical(src: &str) {
 
     let ok = Command::new("ffmpeg")
         .args([
-            "-y", "-i", &inp, "-vf", vf, "-c:v", "h264_nvenc", "-cq", "23", "-c:a", "aac", "-b:a",
-            "192k", &out,
+            "-y",
+            "-i",
+            &inp,
+            "-vf",
+            vf,
+            "-c:v",
+            "h264_nvenc",
+            "-cq",
+            "23",
+            "-c:a",
+            "aac",
+            "-b:a",
+            "192k",
+            &out,
         ])
         .status()
         .map(|s| s.success())
