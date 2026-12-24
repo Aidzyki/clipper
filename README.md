@@ -173,12 +173,6 @@ journalctl --user -u clipper.service -n 30 --no-pager
 ```
 </details>
 
-<details>
-<summary><b>Можно ли заменить картинки в README на свои реальные скриншоты?</b></summary>
-
-Да — просто замени файлы в папке `assets/` или закинь свои PNG и поправь пути в `README.md`.
-</details>
-
 ---
 
 ## 🗑️ Как удалить
